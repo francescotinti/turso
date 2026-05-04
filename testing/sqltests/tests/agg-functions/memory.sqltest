@@ -469,3 +469,17 @@ test filter-with-null-agg-arg {
 expect {
     2|4
 }
+
+# Window-aggregate FILTER is not yet supported in Turso. The path used
+# to panic via turso_assert! in core/translate/window.rs; the fix
+# replaces the panic with a parse error so user SQL surfaces a graceful
+# message. Skip on SQLite since SQLite supports the feature.
+@skip-if sqlite "Turso doesn't yet support FILTER on window aggregates; SQLite does"
+test filter-on-window-aggregate-rejected {
+    CREATE TABLE t(x INTEGER);
+    INSERT INTO t VALUES (1), (2), (3);
+    SELECT count(*) FILTER (WHERE x > 1) OVER () FROM t;
+}
+expect error {
+    FILTER clause is not yet supported for window aggregates
+}

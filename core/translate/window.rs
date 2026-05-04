@@ -22,7 +22,7 @@ use crate::vdbe::insn::{
 use crate::vdbe::{BranchOffset, CursorID};
 use crate::Connection;
 use crate::Result;
-use crate::{turso_assert, turso_assert_eq};
+use crate::{bail_parse_error, turso_assert, turso_assert_eq};
 use std::mem;
 use turso_parser::ast::Name;
 use turso_parser::ast::{Expr, FunctionTail, Literal, Over, SortOrder, TableInternalId};
@@ -363,13 +363,17 @@ fn rewrite_expr_referencing_current_window(
     ctx: &mut WindowSubqueryContext,
     expr: &mut Expr,
 ) -> crate::Result<()> {
-    fn normalize_over_clause(filter_over: &mut FunctionTail, window_name: &str) {
-        // FILTER clause is not supported yet. Proper checks elsewhere return appropriate
-        // error messages, and this ensures that nothing slips through unnoticed.
-        turso_assert!(
-            filter_over.filter_clause.is_none(),
-            "FILTER in window functions is not supported"
-        );
+    fn normalize_over_clause(
+        filter_over: &mut FunctionTail,
+        window_name: &str,
+    ) -> crate::Result<()> {
+        // FILTER on window functions is not yet supported. Surface a graceful
+        // parse error rather than panicking via turso_assert!, so user-supplied
+        // SQL like `count(*) FILTER (WHERE ...) OVER (...)` reports a sensible
+        // message instead of crashing the connection.
+        if filter_over.filter_clause.is_some() {
+            bail_parse_error!("FILTER clause is not yet supported for window aggregates");
+        }
 
         // Replace inline OVER clause with a reference to the named window.
         // The window name may be user-provided or planner-generated.
@@ -377,6 +381,7 @@ fn rewrite_expr_referencing_current_window(
             filter_clause: None,
             over_clause: Some(Over::Name(Name::exact(window_name.to_string()))),
         };
+        Ok(())
     }
 
     match expr {
@@ -396,13 +401,13 @@ fn rewrite_expr_referencing_current_window(
                 order_by.is_empty(),
                 "ORDER BY in window functions is not supported"
             );
-            normalize_over_clause(filter_over, &window_name);
+            normalize_over_clause(filter_over, &window_name)?;
         }
         Expr::FunctionCallStar {
             filter_over,
             name: _,
         } => {
-            normalize_over_clause(filter_over, &window_name);
+            normalize_over_clause(filter_over, &window_name)?;
         }
         _ => unreachable!("only functions can reference windows"),
     }
