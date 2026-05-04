@@ -2453,6 +2453,34 @@ impl<Clock: LogicalClock> MvStore<Clock> {
         );
         // see the test `test_mvcc_plain_vacuum_active_write_tx_returns_busy`
         self.drop_unused_row_versions();
+        // `drop_unused_row_versions` deliberately leaves empty SkipMap
+        // buckets in place to avoid a TOCTOU race with concurrent writers
+        // (see its inline comment). Under the vacuum gate, no concurrent
+        // writer can race us, so we can purge those stale empty buckets
+        // here and start the post-VACUUM store from a clean slate.
+        let empty_row_keys: Vec<_> = self
+            .rows
+            .iter()
+            .filter(|entry| entry.value().read().is_empty())
+            .map(|entry| entry.key().clone())
+            .collect();
+        for key in empty_row_keys {
+            self.rows.remove(&key);
+        }
+        let empty_index_keys: Vec<_> = self
+            .index_rows
+            .iter()
+            .filter(|entry| {
+                entry
+                    .value()
+                    .iter()
+                    .all(|inner| inner.value().read().is_empty())
+            })
+            .map(|entry| *entry.key())
+            .collect();
+        for key in empty_index_keys {
+            self.index_rows.remove(&key);
+        }
         let has_table_versions = self
             .rows
             .iter()

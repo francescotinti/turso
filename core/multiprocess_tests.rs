@@ -110,7 +110,12 @@ fn wait_for_file(path: &std::path::Path) {
 }
 
 fn multiprocess_wal_db_opts() -> DatabaseOpts {
-    DatabaseOpts::new().with_multiprocess_wal(true)
+    // Tests in this module exercise VACUUM rejection on multiprocess WAL,
+    // so vacuum must be enabled to reach the rejection path; otherwise the
+    // experimental-vacuum gate fires first and the assertion fails.
+    DatabaseOpts::new()
+        .with_multiprocess_wal(true)
+        .with_vacuum(true)
 }
 
 fn open_multiprocess_db(io: Arc<dyn IO>, path: &str) -> Result<Arc<Database>> {

@@ -86,7 +86,17 @@ impl FailureInjector for FixedFailureInjector {
 impl MvccTestDb {
     pub fn new() -> Self {
         let io = Arc::new(MemoryIO::new());
-        let db = Database::open_file(io, ":memory:").unwrap();
+        // Tests built on MvccTestDb exercise VACUUM-related paths
+        // (gates, reset, etc.), so vacuum must be enabled. Enabling it
+        // when nothing calls VACUUM is harmless.
+        let db = Database::open_file_with_flags(
+            io,
+            ":memory:",
+            OpenFlags::default(),
+            DatabaseOpts::new().with_vacuum(true),
+            None,
+        )
+        .unwrap();
         let conn = db.connect().unwrap();
         // Enable MVCC via PRAGMA
         conn.execute("PRAGMA journal_mode = 'mvcc'").unwrap();
