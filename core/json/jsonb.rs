@@ -1,6 +1,6 @@
-use crate::json::error::{Error as PError, Result as PResult};
 use crate::json::Conv;
-use crate::{bail_parse_error, LimboError, Result};
+use crate::json::error::{Error as PError, Result as PResult};
+use crate::{LimboError, Result, bail_parse_error};
 use std::{
     borrow::Cow,
     collections::{HashMap, VecDeque},
@@ -75,7 +75,7 @@ const fn make_character_type_ok_table() -> [u8; 256] {
 
     table[0x20] |= 4; // Space
     table[0x21] |= 4; // !
-                      // Skipping 0x22 (") as it needs escaping
+    // Skipping 0x22 (") as it needs escaping
     table[0x23] |= 4; // #
     table[0x24] |= 4; // $
     table[0x25] |= 4; // %
@@ -133,7 +133,7 @@ const fn make_character_type_ok_table() -> [u8; 256] {
     table[0x59] |= 4; // Y
     table[0x5A] |= 4; // Z
     table[0x5B] |= 4; // [
-                      // Skipping 0x5C (\) as it needs escaping
+    // Skipping 0x5C (\) as it needs escaping
     table[0x5D] |= 4; // ]
     table[0x5E] |= 4; // ^
     table[0x5F] |= 4; // _
@@ -345,10 +345,9 @@ impl PathOperation for SetOperation {
             let (JsonbHeader(_, array_value_size), array_value_header_size) =
                 json.read_header(array_value_idx)?;
 
-            let delta =
-                value.len() as isize - (array_value_size + array_value_header_size) as isize;
-
-            let end_pos = array_value_idx + array_value_size + array_value_header_size;
+            let end_pos =
+                checked_offset_end(array_value_idx, array_value_size, array_value_header_size)?;
+            let delta = value.len() as isize - (end_pos - array_value_idx) as isize;
             json.data
                 .splice(array_value_idx..end_pos, value.iter().copied());
 
@@ -373,9 +372,8 @@ impl PathOperation for SetOperation {
             let old_value_idx = target.field_value_index;
             let (JsonbHeader(_, old_value_size), old_value_header_size) =
                 json.read_header(old_value_idx)?;
-            let delta = value.len() as isize - (old_value_header_size + old_value_size) as isize;
-
-            let end_pos = old_value_idx + old_value_header_size + old_value_size;
+            let end_pos = checked_offset_end(old_value_idx, old_value_header_size, old_value_size)?;
+            let delta = value.len() as isize - (end_pos - old_value_idx) as isize;
 
             json.data
                 .splice(old_value_idx..end_pos, value.iter().copied());
@@ -424,9 +422,9 @@ impl PathOperation for DeleteOperation {
                 json.read_header(obj_value_idx)?;
             let (JsonbHeader(_, array_value_size), array_value_header_size) =
                 json.read_header(array_value_idx)?;
-            let delta = 0 - (array_value_size + array_value_header_size) as isize;
-
-            let end_pos = array_value_idx + array_value_size + array_value_header_size;
+            let end_pos =
+                checked_offset_end(array_value_idx, array_value_size, array_value_header_size)?;
+            let delta = 0 - (end_pos - array_value_idx) as isize;
             json.data.drain(array_value_idx..end_pos);
 
             let h_delta = if matches!(
@@ -448,9 +446,13 @@ impl PathOperation for DeleteOperation {
             let value_idx = target.field_value_index;
             let (JsonbHeader(_, value_size), value_header_size) = json.read_header(value_idx)?;
             let (JsonbHeader(_, key_size), key_header_size) = json.read_header(key_idx)?;
-            let delta = 0 - (value_header_size + value_size + key_size + key_header_size) as isize;
-
-            let end_pos = key_idx + value_header_size + value_size + key_size + key_header_size;
+            let total_size = checked_offset_end(value_header_size, value_size, key_size)?
+                .checked_add(key_header_size)
+                .ok_or_else(|| LimboError::ParseError("malformed JSON".to_string()))?;
+            let end_pos = key_idx
+                .checked_add(total_size)
+                .ok_or_else(|| LimboError::ParseError("malformed JSON".to_string()))?;
+            let delta = 0 - total_size as isize;
             json.data.drain(key_idx..end_pos);
 
             json.update_parent_references(stack, delta + target.delta)?;
@@ -504,10 +506,9 @@ impl PathOperation for ReplaceOperation {
             let (JsonbHeader(_, array_value_size), array_value_header_size) =
                 json.read_header(array_value_idx)?;
 
-            let delta =
-                value.len() as isize - (array_value_size + array_value_header_size) as isize;
-
-            let end_pos = array_value_idx + array_value_size + array_value_header_size;
+            let end_pos =
+                checked_offset_end(array_value_idx, array_value_size, array_value_header_size)?;
+            let delta = value.len() as isize - (end_pos - array_value_idx) as isize;
             json.data
                 .splice(array_value_idx..end_pos, value.iter().copied());
 
@@ -532,9 +533,8 @@ impl PathOperation for ReplaceOperation {
             let old_value_idx = target.field_value_index;
             let (JsonbHeader(_, old_value_size), old_value_header_size) =
                 json.read_header(old_value_idx)?;
-            let delta = value.len() as isize - (old_value_header_size + old_value_size) as isize;
-
-            let end_pos = old_value_idx + old_value_header_size + old_value_size;
+            let end_pos = checked_offset_end(old_value_idx, old_value_header_size, old_value_size)?;
+            let delta = value.len() as isize - (end_pos - old_value_idx) as isize;
 
             json.data
                 .splice(old_value_idx..end_pos, value.iter().copied());
@@ -585,10 +585,9 @@ impl PathOperation for InsertOperation {
             let (JsonbHeader(_, array_value_size), array_value_header_size) =
                 json.read_header(array_value_idx)?;
 
-            let delta =
-                value.len() as isize - (array_value_size + array_value_header_size) as isize;
-
-            let end_pos = array_value_idx + array_value_size + array_value_header_size;
+            let end_pos =
+                checked_offset_end(array_value_idx, array_value_size, array_value_header_size)?;
+            let delta = value.len() as isize - (end_pos - array_value_idx) as isize;
             json.data
                 .splice(array_value_idx..end_pos, value.iter().copied());
 
@@ -613,9 +612,8 @@ impl PathOperation for InsertOperation {
             let old_value_idx = target.field_value_index;
             let (JsonbHeader(_, old_value_size), old_value_header_size) =
                 json.read_header(old_value_idx)?;
-            let delta = value.len() as isize - (old_value_header_size + old_value_size) as isize;
-
-            let end_pos = old_value_idx + old_value_header_size + old_value_size;
+            let end_pos = checked_offset_end(old_value_idx, old_value_header_size, old_value_size)?;
+            let delta = value.len() as isize - (end_pos - old_value_idx) as isize;
 
             json.data
                 .splice(old_value_idx..end_pos, value.iter().copied());
@@ -662,7 +660,7 @@ impl PathOperation for SearchOperation {
         let (JsonbHeader(_, size), header_size) = json.read_header(idx)?;
         self.value
             .data
-            .extend_from_slice(&json.data[idx..idx + header_size + size]);
+            .extend_from_slice(&json.data[idx..checked_offset_end(idx, header_size, size)?]);
 
         Ok(())
     }
@@ -1025,7 +1023,8 @@ impl Jsonb {
                         bail_parse_error!("Array element out of bounds");
                     }
                     let (elem_header, elem_header_size) = self.read_header(pos)?;
-                    let elem_end = pos + elem_header_size + elem_header.payload_size();
+                    let elem_end =
+                        checked_offset_end(pos, elem_header_size, elem_header.payload_size())?;
                     if elem_end > payload_end {
                         bail_parse_error!("Array element exceeds bounds");
                     }
@@ -1046,7 +1045,8 @@ impl Jsonb {
                         bail_parse_error!("Object key must be text");
                     }
 
-                    let elem_end = pos + elem_header_size + elem_header.payload_size();
+                    let elem_end =
+                        checked_offset_end(pos, elem_header_size, elem_header.payload_size())?;
                     if elem_end > payload_end {
                         bail_parse_error!("Object element exceeds bounds");
                     }
@@ -1585,7 +1585,7 @@ impl Jsonb {
                 return Err(PError::Message {
                     msg: "Unexpected character".to_string(),
                     location: Some(pos),
-                })
+                });
             }
         }
 
@@ -2531,7 +2531,7 @@ impl Jsonb {
                     self.read_header(pos)?;
 
                 if root_type == ElementType::ARRAY {
-                    let end_pos = pos + root_header_size + root_size;
+                    let end_pos = checked_offset_end(pos, root_header_size, root_size)?;
 
                     match idx {
                         Some(idx) if *idx >= 0 => {
@@ -2626,7 +2626,7 @@ impl Jsonb {
             }
             SegmentVariant::Single(PathElement::Key(path_key, is_raw)) => {
                 if element_type == ElementType::OBJECT {
-                    let end_pos = pos + element_size + header_size;
+                    let end_pos = checked_offset_end(pos, element_size, header_size)?;
 
                     pos += header_size;
 
@@ -2645,7 +2645,7 @@ impl Jsonb {
 
                         if compare((json_key, key_type), (path_key, *is_raw)) {
                             if mode.allows_replace() {
-                                let value_pos = pos + key_header_len + key_len;
+                                let value_pos = checked_offset_end(pos, key_header_len, key_len)?;
                                 let key_pos = pos;
 
                                 return Ok(JsonTraversalResult::new(
@@ -2657,7 +2657,7 @@ impl Jsonb {
                                 bail_parse_error!("Cant replace")
                             }
                         } else {
-                            pos += key_header_len + key_len;
+                            pos = checked_offset_end(pos, key_header_len, key_len)?;
                             pos = self.skip_element(pos)?;
                         }
                     }
@@ -2709,7 +2709,7 @@ impl Jsonb {
                     self.read_header(pos)?;
 
                 if root_type == ElementType::ARRAY {
-                    let end_pos = pos + root_header_size + root_size;
+                    let end_pos = checked_offset_end(pos, root_header_size, root_size)?;
 
                     match idx {
                         Some(idx) if *idx >= 0 => {
@@ -2787,7 +2787,7 @@ impl Jsonb {
                     bail_parse_error!("Not an object");
                 }
 
-                let end_pos = pos + header_size + element_size;
+                let end_pos = checked_offset_end(pos, header_size, element_size)?;
 
                 let mut current_pos = pos + header_size;
 
@@ -2800,17 +2800,25 @@ impl Jsonb {
                     }
 
                     let obj_key = unsafe {
-                        from_utf8_unchecked(
-                            &self.data[current_pos + key_header_size
-                                ..current_pos + key_header_size + key_size],
-                        )
+                        from_utf8_unchecked({
+                            let key_start =
+                                current_pos.checked_add(key_header_size).ok_or_else(|| {
+                                    LimboError::ParseError("malformed JSON".to_string())
+                                })?;
+                            let key_end =
+                                checked_offset_end(current_pos, key_header_size, key_size)?;
+                            &self.data[key_start..key_end]
+                        })
                     };
 
                     if compare((obj_key, key_type), (path_key, *is_raw)) {
                         break;
                     } else {
-                        current_pos =
-                            self.skip_element(current_pos + key_size + key_header_size)?;
+                        current_pos = self.skip_element(checked_offset_end(
+                            current_pos,
+                            key_size,
+                            key_header_size,
+                        )?)?;
                     }
                 }
 
@@ -2875,7 +2883,7 @@ impl Jsonb {
                         bail_parse_error!("Should be array")
                     }
 
-                    let end_pos = current_pos + value_header_size + value_size;
+                    let end_pos = checked_offset_end(current_pos, value_header_size, value_size)?;
 
                     match idx {
                         Some(idx) if *idx >= 0 => {
@@ -2953,7 +2961,8 @@ impl Jsonb {
                                 let placeholder =
                                     JsonbHeader::new(ElementType::OBJECT, 0).into_bytes();
                                 let placeholder_bytes = placeholder.as_bytes();
-                                let insertion_point = value_idx + value_size + value_header_size;
+                                let insertion_point =
+                                    checked_offset_end(value_idx, value_size, value_header_size)?;
 
                                 self.data.insert(insertion_point, placeholder_bytes[0]);
                             } else {
@@ -3006,7 +3015,8 @@ impl Jsonb {
                 continue;
             }
 
-            let patch_end = patch_cursor + patch_obj_header_size + patch_obj_header.1;
+            let patch_end =
+                checked_offset_end(patch_cursor, patch_obj_header_size, patch_obj_header.1)?;
             let mut patch_key_cursor = patch_cursor + patch_obj_header_size;
 
             let mut key_values = Vec::new();
@@ -3042,7 +3052,8 @@ impl Jsonb {
                     value_header.1,
                 ));
 
-                patch_key_cursor = value_cursor + value_header_size + value_header.1;
+                patch_key_cursor =
+                    checked_offset_end(value_cursor, value_header_size, value_header.1)?;
             }
 
             for (key_text, value_type, value_cursor, value_header_size, value_size) in key_values {
@@ -3058,8 +3069,8 @@ impl Jsonb {
                         let _ = result.operate_on_path(&key_path, &mut op);
                     }
                     ElementType::OBJECT => {
-                        let value_data = &patch.data
-                            [value_cursor..value_cursor + value_header_size + value_size];
+                        let value_data = &patch.data[value_cursor
+                            ..checked_offset_end(value_cursor, value_header_size, value_size)?];
 
                         let target_path_result =
                             result.navigate_path(&key_path, PathOperationMode::ReplaceExisting);
@@ -3097,8 +3108,8 @@ impl Jsonb {
                         }
                     }
                     _ => {
-                        let value_data = &patch.data
-                            [value_cursor..value_cursor + value_header_size + value_size];
+                        let value_data = &patch.data[value_cursor
+                            ..checked_offset_end(value_cursor, value_header_size, value_size)?];
                         let patch_value = Jsonb::new(value_data.len(), Some(value_data));
 
                         let mut op = SetOperation::new(patch_value);
@@ -3281,7 +3292,19 @@ impl std::str::FromStr for Jsonb {
     }
 }
 
+/// Compute `start + header_size + payload_size`, returning a malformed
+/// JSON error instead of panicking on overflow. Malformed JSONB blobs
+/// can advertise payload sizes near `usize::MAX` via the 8-byte size
+/// marker (size_class = 15), which would wrap the addition in debug
+/// builds.
 #[inline]
+fn checked_offset_end(start: usize, header: usize, payload: usize) -> Result<usize> {
+    start
+        .checked_add(header)
+        .and_then(|p| p.checked_add(payload))
+        .ok_or_else(|| LimboError::ParseError("malformed JSON".to_string()))
+}
+
 fn compare(key: (&str, ElementType), path_key: (&str, bool)) -> bool {
     let (key, element_type) = key;
     let (path_key, is_raw) = path_key;
@@ -4543,5 +4566,44 @@ mod path_operations_tests {
         // Should return an error instead of panicking with overflow
         let result = jsonb.array_len();
         assert!(result.is_err());
+    }
+
+    /// Maximally-bad JSONB blob: container type with size_class=15 marker
+    /// followed by 8 bytes of 0xFF (payload_size = u64::MAX). Any unprotected
+    /// `pos + header_size + payload_size` will wrap usize and panic.
+    fn malformed_blob(element_type_byte: u8) -> Jsonb {
+        Jsonb {
+            data: vec![
+                element_type_byte | 0xF0, // size marker 15 = 8-byte size header
+                0xFF,
+                0xFF,
+                0xFF,
+                0xFF,
+                0xFF,
+                0xFF,
+                0xFF,
+                0xFF,
+            ],
+        }
+    }
+
+    #[test]
+    fn test_to_string_malformed_overflow() {
+        // serialize_value -> serialize_array/object iterate the payload. With
+        // payload_size = u64::MAX the iteration end_pos arithmetic must not
+        // overflow.
+        let jsonb = malformed_blob(0x0B); // ARRAY
+        assert!(jsonb.to_string().is_err());
+        let jsonb = malformed_blob(0x0C); // OBJECT
+        assert!(jsonb.to_string().is_err());
+    }
+
+    #[test]
+    fn test_patch_malformed_overflow() {
+        // patch() iterates the patch object via end_pos arithmetic. Patch
+        // must reject malformed source instead of panicking.
+        let mut target = Jsonb::from_str(r#"{"a":1}"#).unwrap();
+        let patch = malformed_blob(0x0C); // OBJECT
+        assert!(target.patch(&patch).is_err());
     }
 }
