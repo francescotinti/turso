@@ -961,7 +961,10 @@ impl Jsonb {
     pub fn element_type(&self) -> Result<ElementType> {
         match self.read_header(0) {
             Ok((header, offset)) => {
-                if self.data.get(offset..offset + header.1).is_some() {
+                let end = offset
+                    .checked_add(header.1)
+                    .ok_or_else(|| LimboError::ParseError("malformed JSON".to_string()))?;
+                if self.data.get(offset..end).is_some() {
                     Ok(header.0)
                 } else {
                     bail_parse_error!("malformed JSON")
@@ -4542,6 +4545,24 @@ mod path_operations_tests {
 
         // Should return an error instead of panicking with overflow
         let result = jsonb.array_len();
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_element_type_malformed_overflow() {
+        // Companion to test_array_len_malformed_overflow (#5061). The
+        // `element_type` method also did `offset + header.1` without a
+        // checked_add, panicking on a payload size near usize::MAX.
+        // Use 0xFFFFFFFFFFFFFFFF as the 8-byte size to force the +
+        // operation to wrap rather than fall through to a clean Range
+        // bound check.
+        let malformed: Vec<u8> = vec![
+            0xFB, // ARRAY type (11) with 8-byte payload size marker (15 << 4)
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, // payload size = u64::MAX
+        ];
+        let jsonb = Jsonb { data: malformed };
+
+        let result = jsonb.element_type();
         assert!(result.is_err());
     }
 }

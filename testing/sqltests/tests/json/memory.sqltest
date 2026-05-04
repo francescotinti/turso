@@ -67,6 +67,15 @@ test json-malformed-incomplete-exponent-plus {
 expect error {
 }
 
+# Malformed JSONB blob: ARRAY type with 8-byte payload size = u64::MAX.
+# Reading element_type used to panic with "attempt to add with overflow"
+# when the offset+payload-size addition wrapped usize. See #5057.
+test json-malformed-jsonb-payload-size-overflow {
+    SELECT json_type(x'FBFFFFFFFFFFFFFFFF');
+}
+expect error {
+}
+
 test json-malformed-incomplete-exponent-minus {
     SELECT json('1e-');
 }
