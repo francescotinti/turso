@@ -433,6 +433,7 @@ fn update_pragma(
             program,
         ),
         PragmaName::ModuleList => Ok(TransactionMode::None),
+        PragmaName::CompileOptions => Ok(TransactionMode::None),
         PragmaName::PageCount => query_pragma(
             PragmaName::PageCount,
             resolver,
@@ -911,6 +912,15 @@ fn query_pragma(
             let modules = connection.get_syms_vtab_mods();
             for module in modules {
                 program.emit_string8(module.to_string(), register);
+                program.emit_result_row(register, 1);
+            }
+
+            program.add_pragma_result_column(pragma.to_string());
+            Ok(TransactionMode::None)
+        }
+        PragmaName::CompileOptions => {
+            for opt in turso_compile_options() {
+                program.emit_string8(opt.to_string(), register);
                 program.emit_result_row(register, 1);
             }
 
@@ -1791,4 +1801,42 @@ fn is_database_empty(schema: &Schema, pager: &Arc<Pager>) -> crate::Result<bool>
         Ok(0 | 1) => Ok(true),
         Ok(_) => Ok(false),
     }
+}
+
+/// Returns the list of Turso compile-time options active in this build.
+/// Mirrors SQLite's `PRAGMA compile_options` shape (single text column),
+/// but the entries reflect Turso's Cargo features (`ENABLE_VECTOR`,
+/// `ENABLE_FTS_TANTIVY`, etc.) rather than SQLite C compile flags.
+fn turso_compile_options() -> Vec<&'static str> {
+    let mut opts: Vec<&'static str> = Vec::new();
+    // Vector search is built into the core, not gated behind a feature.
+    opts.push("ENABLE_VECTOR");
+    if cfg!(feature = "fs") {
+        opts.push("ENABLE_FS");
+    }
+    if cfg!(feature = "uuid") {
+        opts.push("ENABLE_UUID");
+    }
+    if cfg!(feature = "time") {
+        opts.push("ENABLE_TIME");
+    }
+    if cfg!(feature = "json") {
+        opts.push("ENABLE_JSON");
+    }
+    if cfg!(feature = "series") {
+        opts.push("ENABLE_SERIES");
+    }
+    if cfg!(feature = "encryption") {
+        opts.push("ENABLE_ENCRYPTION");
+    }
+    if cfg!(feature = "io_uring") {
+        opts.push("ENABLE_IO_URING");
+    }
+    if cfg!(feature = "fts") {
+        opts.push("ENABLE_FTS_TANTIVY");
+    }
+    if cfg!(target_vendor = "apple") {
+        opts.push("APPLE_FULLFSYNC");
+    }
+    opts
 }

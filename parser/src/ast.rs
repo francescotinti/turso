@@ -1752,6 +1752,9 @@ pub enum PragmaName {
     CacheSize,
     /// set the cache spill behavior
     CacheSpill,
+    /// `compile_options` pragma — list compile-time options (Cargo features)
+    /// active in this build. See https://sqlite.org/pragma.html#pragma_compile_options
+    CompileOptions,
     /// encryption cipher algorithm name for encrypted databases
     #[strum(serialize = "cipher")]
     #[cfg_attr(feature = "serde", serde(rename = "cipher"))]

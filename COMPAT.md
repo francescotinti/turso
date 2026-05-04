@@ -148,7 +148,7 @@ ongoing work to pass the full SQLite TCL test suite.
 | PRAGMA cell_size_check           | ❌ No         |                                              |
 | PRAGMA checkpoint_fullsync       | ❌ No         |                                              |
 | PRAGMA collation_list            | ❌ No         |                                              |
-| PRAGMA compile_options           | ❌ No         |                                              |
+| PRAGMA compile_options           | ✅ Yes        | Lists active Cargo features rather than SQLite C compile flags |
 | PRAGMA count_changes             | Not Needed | deprecated in SQLite                         |
 | PRAGMA data_store_directory      | Not Needed | deprecated in SQLite                         |
 | PRAGMA data_version              | ❌ No         |                                              |
