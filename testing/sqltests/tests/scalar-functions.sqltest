@@ -2494,7 +2494,73 @@ expect {
 
 test func7-pg-411 {
    SELECT sin( radians(30) );
-} 
+}
 expect {
     0.5
+}
+
+# sqlite_compileoption_used / sqlite_compileoption_get
+# Cross-check rationale: SQLite's reference implementation returns 0 for any
+# unknown option name, NULL for out-of-range index, and 0 for non-string input
+# to compileoption_used. Turso must mirror these semantics.
+
+test compileoption-used-unknown-name {
+    SELECT sqlite_compileoption_used('FAKE_OPTION_NEVER_EXISTS_42');
+}
+expect {
+    0
+}
+
+test compileoption-used-non-string-integer {
+    SELECT sqlite_compileoption_used(42);
+}
+expect {
+    0
+}
+
+test compileoption-used-null {
+    SELECT sqlite_compileoption_used(NULL);
+}
+expect {
+    0
+}
+
+test compileoption-get-out-of-range {
+    SELECT sqlite_compileoption_get(99999);
+}
+expect {
+}
+
+test compileoption-get-negative {
+    SELECT sqlite_compileoption_get(-1);
+}
+expect {
+}
+
+# Turso-specific: ENABLE_VECTOR is unconditional in turso_compile_options(),
+# so this is a deterministic "compile option present" check across builds.
+@skip-if sqlite "Turso exposes Cargo features (ENABLE_VECTOR, ENABLE_JSON…), SQLite exposes C compile flags (ENABLE_FTS5, ENABLE_RTREE…)"
+test compileoption-used-turso-vector {
+    SELECT sqlite_compileoption_used('ENABLE_VECTOR');
+}
+expect {
+    1
+}
+
+# SQLite's compileoption_used strips the "SQLITE_" prefix; we mirror that
+# even though Turso option names never carry it, so the prefix is just ignored.
+@skip-if sqlite "Turso option names lack SQLITE_ prefix; only the prefix-stripping path is exercised here"
+test compileoption-used-turso-vector-with-sqlite-prefix {
+    SELECT sqlite_compileoption_used('SQLITE_ENABLE_VECTOR');
+}
+expect {
+    1
+}
+
+@skip-if sqlite "Match must be ASCII-case-insensitive; Turso has only uppercase entries so lowercase input is the interesting case"
+test compileoption-used-case-insensitive {
+    SELECT sqlite_compileoption_used('enable_vector');
+}
+expect {
+    1
 }

@@ -1807,7 +1807,7 @@ fn is_database_empty(schema: &Schema, pager: &Arc<Pager>) -> crate::Result<bool>
 /// Mirrors SQLite's `PRAGMA compile_options` shape (single text column),
 /// but the entries reflect Turso's Cargo features (`ENABLE_VECTOR`,
 /// `ENABLE_FTS_TANTIVY`, etc.) rather than SQLite C compile flags.
-fn turso_compile_options() -> Vec<&'static str> {
+pub(crate) fn turso_compile_options() -> Vec<&'static str> {
     let mut opts: Vec<&'static str> = Vec::new();
     // Vector search is built into the core, not gated behind a feature.
     opts.push("ENABLE_VECTOR");

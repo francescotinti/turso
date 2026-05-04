@@ -476,6 +476,8 @@ pub enum ScalarFunc {
     SqliteVersion,
     TursoVersion,
     SqliteSourceId,
+    SqliteCompileOptionUsed,
+    SqliteCompileOptionGet,
     UnixEpoch,
     JulianDay,
     Hex,
@@ -593,6 +595,8 @@ impl Deterministic for ScalarFunc {
             ScalarFunc::SqliteVersion => false,
             ScalarFunc::TursoVersion => false,
             ScalarFunc::SqliteSourceId => false,
+            ScalarFunc::SqliteCompileOptionUsed => false,
+            ScalarFunc::SqliteCompileOptionGet => false,
             ScalarFunc::UnixEpoch => false,
             ScalarFunc::JulianDay => false,
             ScalarFunc::Hex => true,
@@ -728,6 +732,8 @@ impl Display for ScalarFunc {
             Self::SqliteVersion => "sqlite_version",
             Self::TursoVersion => "turso_version",
             Self::SqliteSourceId => "sqlite_source_id",
+            Self::SqliteCompileOptionUsed => "sqlite_compileoption_used",
+            Self::SqliteCompileOptionGet => "sqlite_compileoption_get",
             Self::JulianDay => "julianday",
             Self::UnixEpoch => "unixepoch",
             Self::Hex => "hex",
@@ -850,7 +856,9 @@ impl ScalarFunc {
             | Self::Upper
             | Self::ZeroBlob
             | Self::Likely
-            | Self::Unlikely => &[1],
+            | Self::Unlikely
+            | Self::SqliteCompileOptionUsed
+            | Self::SqliteCompileOptionGet => &[1],
             // 2-arg
             Self::Glob
             | Self::Instr
@@ -1167,6 +1175,8 @@ impl Func {
                         | ScalarFunc::SqliteVersion
                         | ScalarFunc::TursoVersion
                         | ScalarFunc::SqliteSourceId
+                        | ScalarFunc::SqliteCompileOptionUsed
+                        | ScalarFunc::SqliteCompileOptionGet
                         | ScalarFunc::LastInsertRowid
                 )
             }
@@ -1343,6 +1353,12 @@ impl Func {
             "sqlite_version" => Ok(Some(Self::Scalar(ScalarFunc::SqliteVersion))),
             "turso_version" => Ok(Some(Self::Scalar(ScalarFunc::TursoVersion))),
             "sqlite_source_id" => Ok(Some(Self::Scalar(ScalarFunc::SqliteSourceId))),
+            "sqlite_compileoption_used" => {
+                Ok(Some(Self::Scalar(ScalarFunc::SqliteCompileOptionUsed)))
+            }
+            "sqlite_compileoption_get" => {
+                Ok(Some(Self::Scalar(ScalarFunc::SqliteCompileOptionGet)))
+            }
             "replace" => Ok(Some(Self::Scalar(ScalarFunc::Replace))),
             "likely" => Ok(Some(Self::Scalar(ScalarFunc::Likely))),
             "likelihood" => Ok(Some(Self::Scalar(ScalarFunc::Likelihood))),

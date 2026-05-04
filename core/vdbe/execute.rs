@@ -16,7 +16,7 @@ use crate::storage::page_cache::PageCache;
 use crate::storage::pager::{default_page1, CreateBTreeFlags, PageRef, SavepointResult};
 use crate::storage::sqlite3_ondisk::{DatabaseHeader, PageSize, RawVersion};
 use crate::translate::collate::CollationSeq;
-use crate::translate::pragma::TURSO_CDC_VERSION_TABLE_NAME;
+use crate::translate::pragma::{turso_compile_options, TURSO_CDC_VERSION_TABLE_NAME};
 use crate::types::{
     compare_immutable, compare_records_generic, AsValueRef, Extendable, IOCompletions, IOResult,
     ImmutableRecord, IndexInfo, SeekResult, Text, ValueIterator,
@@ -7334,6 +7334,40 @@ pub fn op_function(
                     info::build::GIT_COMMIT_HASH.unwrap_or("unknown")
                 );
                 state.registers[*dest].set_text(Text::new(src_id));
+            }
+            ScalarFunc::SqliteCompileOptionUsed => {
+                let arg = state.registers[*start_reg].get_value();
+                let result = match arg {
+                    Value::Text(t) => {
+                        let needle = t.as_str().trim();
+                        let needle = needle
+                            .strip_prefix("SQLITE_")
+                            .or_else(|| needle.strip_prefix("sqlite_"))
+                            .unwrap_or(needle);
+                        let found = turso_compile_options()
+                            .iter()
+                            .any(|opt| opt.eq_ignore_ascii_case(needle));
+                        if found { 1 } else { 0 }
+                    }
+                    _ => 0,
+                };
+                state.registers[*dest].set_int(result);
+            }
+            ScalarFunc::SqliteCompileOptionGet => {
+                let arg = state.registers[*start_reg].get_value();
+                let n: i64 = match arg {
+                    Value::Numeric(Numeric::Integer(i)) => *i,
+                    Value::Numeric(Numeric::Float(f)) => f64::from(*f) as i64,
+                    Value::Text(t) => t.as_str().parse().unwrap_or(-1),
+                    _ => -1,
+                };
+                let opts = turso_compile_options();
+                let result = if n >= 0 && (n as usize) < opts.len() {
+                    Value::build_text(opts[n as usize])
+                } else {
+                    Value::Null
+                };
+                state.registers[*dest].set_value(result);
             }
             ScalarFunc::Replace => {
                 assert_eq!(arg_count, 3);
