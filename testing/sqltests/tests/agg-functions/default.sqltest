@@ -398,3 +398,22 @@ test json_group_array_arrow_operator_repro {
 expect {
     ["Alice"]
 }
+
+# Regression: group_concat() arity validation used to leak a debug
+# `println!("{arg_count}")` to stdout right before raising the parse error,
+# polluting CLI / scripted-pipeline output. These tests pin the error
+# contract; stdout pollution itself is observable only via byte-exact
+# stdout capture but if regressed the runner output would still differ.
+test group_concat-wrong-arg-count-0 {
+    SELECT group_concat();
+}
+expect error {
+    wrong number of arguments to function group_concat()
+}
+
+test group_concat-wrong-arg-count-3 {
+    SELECT group_concat('a', 'b', 'c');
+}
+expect error {
+    wrong number of arguments to function group_concat()
+}
