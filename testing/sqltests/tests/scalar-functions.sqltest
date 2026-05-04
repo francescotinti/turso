@@ -855,6 +855,75 @@ test round-null-precision {
 expect {
 }
 
+# SQLite's round() uses round-half-away-from-zero (RHAFZ) per its
+# documentation. The cases below cover both:
+#   - Exact-binary boundaries (2.25, 0.125), where Rust's banker's
+#     `format!` would round to even.
+#   - Non-exact boundaries (2.55, 0.15), where naive scaling would
+#     amplify representation error.
+test round-rhafz-exact-binary-positive {
+    SELECT round(2.25, 1);
+}
+expect {
+    2.3
+}
+
+test round-rhafz-exact-binary-negative {
+    SELECT round(-2.25, 1);
+}
+expect {
+    -2.3
+}
+
+test round-rhafz-exact-binary-eighth {
+    SELECT round(0.125, 2);
+}
+expect {
+    0.13
+}
+
+test round-rhafz-non-exact-2-55 {
+    SELECT round(2.55, 1);
+}
+expect {
+    2.5
+}
+
+test round-rhafz-non-exact-2-65 {
+    SELECT round(2.65, 1);
+}
+expect {
+    2.6
+}
+
+test round-rhafz-non-exact-2-05 {
+    SELECT round(2.05, 1);
+}
+expect {
+    2.0
+}
+
+test round-rhafz-non-exact-0-15 {
+    SELECT round(0.15, 1);
+}
+expect {
+    0.1
+}
+
+test round-rhafz-non-exact-0-05 {
+    SELECT round(0.05, 1);
+}
+expect {
+    0.1
+}
+
+test round-rhafz-carry-into-integer {
+    SELECT round(2.95, 1);
+}
+expect {
+    3.0
+}
+
 test length-text {
     SELECT length('limbo');
 }

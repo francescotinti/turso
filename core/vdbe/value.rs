@@ -793,11 +793,7 @@ impl Value {
             return Value::from_f64(((f + if f < 0.0 { -0.5 } else { 0.5 }) as i64) as f64);
         }
 
-        let f: f64 = crate::numeric::str_to_f64(format!("{f:.precision$}"))
-            .expect("formatted float should always parse successfully")
-            .into();
-
-        Value::from_f64(f)
+        Value::from_f64(round_half_away_from_zero(f, precision))
     }
 
     fn _exec_trim(&self, pattern: Option<&Value>, trim_type: TrimType) -> Value {
@@ -1613,8 +1609,77 @@ fn compare_chars(p: char, t: char, no_case: bool) -> bool {
     }
 }
 
+// SQLite's round() uses round-half-away-from-zero (RHAFZ) per its
+// printf-based implementation. Rust's `format!("{:.p$}")` instead uses
+// round-half-to-even (banker's), so it diverges on values exactly
+// representable in IEEE 754 like 2.25 (1/4) or 0.125 (1/8). Naive
+// scaling (`f * 10^p`) introduces *new* divergences on non-exact
+// boundaries like 2.55 (stored as 2.5499...) by amplifying
+// representation error. To match SQLite without those artifacts, render
+// the value at maximal f64 precision and round digit-wise on the
+// decimal string itself.
+fn round_half_away_from_zero(f: f64, precision: usize) -> f64 {
+    if !f.is_finite() {
+        return f;
+    }
+    let sign_neg = f < 0.0;
+    let abs_f = f.abs();
+    // f64 carries at most ~17 significant decimal digits; precision + 17
+    // captures the rounding digit accurately for any precision <= 30.
+    let high_p = precision + 17;
+    let s = format!("{abs_f:.high_p$}");
+    let dot_idx = s
+        .find('.')
+        .expect("format with precision > 0 always contains '.'");
+    let int_part = &s[..dot_idx];
+    let frac_part = &s[dot_idx + 1..];
+    let frac_bytes = frac_part.as_bytes();
+    let round_up = frac_bytes[precision] >= b'5';
+    let frac_kept = &frac_part[..precision];
+    let truncated = format!("{int_part}.{frac_kept}");
+    let result_str = if round_up {
+        increment_decimal_string(&truncated)
+    } else {
+        truncated
+    };
+    let result: f64 = result_str.parse().unwrap_or(0.0);
+    if sign_neg {
+        -result
+    } else {
+        result
+    }
+}
+
+// Adds 1 to the rightmost digit of a decimal string (with optional '.'
+// in the middle), propagating carry leftward. "9.9" -> "10.0".
+fn increment_decimal_string(s: &str) -> String {
+    let mut bytes: Vec<u8> = s.bytes().collect();
+    let mut carry: u8 = 1;
+    for i in (0..bytes.len()).rev() {
+        if bytes[i] == b'.' {
+            continue;
+        }
+        debug_assert!(bytes[i].is_ascii_digit());
+        let val = bytes[i] - b'0' + carry;
+        if val >= 10 {
+            bytes[i] = b'0' + (val - 10);
+            carry = 1;
+        } else {
+            bytes[i] = b'0' + val;
+            carry = 0;
+            break;
+        }
+    }
+    let mut result = String::from_utf8(bytes).expect("ASCII in, ASCII out");
+    if carry > 0 {
+        result.insert(0, '1');
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
+    use super::increment_decimal_string;
     use crate::numeric::Numeric;
     use crate::types::Value;
     use crate::vdbe::Register;
@@ -2719,6 +2784,60 @@ mod tests {
         let input_val = Value::from_f64(100.123);
         let expected_val = Value::Null;
         assert_eq!(input_val.exec_round(Some(&Value::Null)), expected_val);
+
+        // Round-half-away-from-zero parity with SQLite. Each expected value
+        // below has been verified against `sqlite3` 3.x. The cases mix:
+        //   - Exact-binary boundaries (2.25, 0.125), where Rust's banker's
+        //     `format!` would round to even (wrong: 2.2 / 0.12).
+        //   - Non-exact boundaries (2.55, 2.05, 0.15), where naive scaling
+        //     (`f * 10^p`) would amplify representation error and round
+        //     away wrongly (2.6 / 2.1 / 0.2). The decimal-string approach
+        //     reads the f64's actual decimal expansion and rounds in base 10.
+        let cases: &[(f64, i64, f64)] = &[
+            (2.25, 1, 2.3),
+            (-2.25, 1, -2.3),
+            (0.125, 2, 0.13),
+            (2.55, 1, 2.5),
+            (2.65, 1, 2.6),
+            (2.45, 1, 2.5),
+            (2.05, 1, 2.0),
+            (2.15, 1, 2.1),
+            (2.35, 1, 2.4),
+            (2.85, 1, 2.9),
+            (2.95, 1, 3.0),
+            (-2.55, 1, -2.5),
+            (0.05, 1, 0.1),
+            (0.15, 1, 0.1),
+            (1.005, 2, 1.0),
+            (123.456, 2, 123.46),
+        ];
+        for &(input, p, expected) in cases {
+            assert_eq!(
+                Value::from_f64(input).exec_round(Some(&Value::from_i64(p))),
+                Value::from_f64(expected),
+                "round({input}, {p}) should be {expected}"
+            );
+        }
+
+        // precision == 0 path: untouched by this fix, sanity check.
+        assert_eq!(
+            Value::from_f64(2.5).exec_round(Some(&Value::from_i64(0))),
+            Value::from_f64(3.0)
+        );
+        assert_eq!(
+            Value::from_f64(-2.5).exec_round(Some(&Value::from_i64(0))),
+            Value::from_f64(-3.0)
+        );
+    }
+
+    #[test]
+    fn test_increment_decimal_string() {
+        assert_eq!(increment_decimal_string("2.2"), "2.3");
+        assert_eq!(increment_decimal_string("2.9"), "3.0");
+        assert_eq!(increment_decimal_string("9.9"), "10.0");
+        assert_eq!(increment_decimal_string("0.0"), "0.1");
+        assert_eq!(increment_decimal_string("99"), "100");
+        assert_eq!(increment_decimal_string("0.99"), "1.00");
     }
 
     #[test]
