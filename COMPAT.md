@@ -147,7 +147,7 @@ ongoing work to pass the full SQLite TCL test suite.
 | PRAGMA case_sensitive_like       | Not Needed | deprecated in SQLite                         |
 | PRAGMA cell_size_check           | ❌ No         |                                              |
 | PRAGMA checkpoint_fullsync       | ❌ No         |                                              |
-| PRAGMA collation_list            | ❌ No         |                                              |
+| PRAGMA collation_list            | ✅ Yes        | Returns BINARY/NOCASE/RTRIM (custom collations not yet registrable)|
 | PRAGMA compile_options           | ❌ No         |                                              |
 | PRAGMA count_changes             | Not Needed | deprecated in SQLite                         |
 | PRAGMA data_store_directory      | Not Needed | deprecated in SQLite                         |
@@ -178,7 +178,7 @@ ongoing work to pass the full SQLite TCL test suite.
 | PRAGMA locking_mode              | 🚧 Partial    | `EXCLUSIVE` only                             |
 | PRAGMA max_page_count            | ✅ Yes        |                                              |
 | PRAGMA mmap_size                 | ❌ No         |                                              |
-| PRAGMA module_list               | ❌ No         |                                              |
+| PRAGMA module_list               | ✅ Yes        | Single-column `name` listing built-in vtab modules |
 | PRAGMA optimize                  | ❌ No         |                                              |
 | PRAGMA page_count                | ✅ Yes        |                                              |
 | PRAGMA page_size                 | ✅ Yes        |                                              |

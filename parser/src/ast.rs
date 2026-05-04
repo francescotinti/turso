@@ -1758,6 +1758,8 @@ pub enum PragmaName {
     EncryptionCipher,
     /// Control fsync error retry behavior (0 = off/panic, 1 = on/retry)
     DataSyncRetry,
+    /// List the collating sequences defined for the current database connection
+    CollationList,
     /// List databases
     DatabaseList,
     /// Encoding - only support utf8

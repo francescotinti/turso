@@ -285,3 +285,47 @@ test test-pragma-journal-mode-unsupported {
 expect {
     wal
 }
+
+# PRAGMA collation_list — (seq INTEGER, name TEXT) tuples for every
+# collating sequence on the connection. The pragma_collation_list virtual
+# table membership checks below match across engines despite SQLite 3.45+
+# also shipping `decimal` and `uint`.
+test pragma-collation-list-binary-present {
+    SELECT count(*) FROM pragma_collation_list WHERE name = 'BINARY';
+}
+expect {
+    1
+}
+
+test pragma-collation-list-nocase-present {
+    SELECT count(*) FROM pragma_collation_list WHERE name = 'NOCASE';
+}
+expect {
+    1
+}
+
+test pragma-collation-list-rtrim-present {
+    SELECT count(*) FROM pragma_collation_list WHERE name = 'RTRIM';
+}
+expect {
+    1
+}
+
+# Turso-only: exactly the three SQL-standard collations are exposed.
+@skip-if sqlite "SQLite ships extra default collations (decimal, uint); turso ships only the SQL-standard three"
+test pragma-collation-list-turso-exact {
+    SELECT count(*) FROM pragma_collation_list;
+}
+expect {
+    3
+}
+
+# PRAGMA module_list — already implemented; lock the contract that
+# the `generate_series` virtual table module ships by default.
+@skip-if sqlite "Turso registers different default vtab modules than SQLite"
+test pragma-module-list-includes-generate-series {
+    SELECT count(*) FROM pragma_module_list WHERE name = 'generate_series';
+}
+expect {
+    1
+}

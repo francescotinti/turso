@@ -433,6 +433,7 @@ fn update_pragma(
             program,
         ),
         PragmaName::ModuleList => Ok(TransactionMode::None),
+        PragmaName::CollationList => Ok(TransactionMode::None),
         PragmaName::PageCount => query_pragma(
             PragmaName::PageCount,
             resolver,
@@ -914,7 +915,25 @@ fn query_pragma(
                 program.emit_result_row(register, 1);
             }
 
-            program.add_pragma_result_column(pragma.to_string());
+            // SQLite-compatible single-column header: `name`
+            program.add_pragma_result_column("name".to_string());
+            Ok(TransactionMode::None)
+        }
+        PragmaName::CollationList => {
+            // Two-column output: (seq INTEGER, name TEXT). Mirrors SQLite's
+            // shape so existing tooling that introspects collations works
+            // without changes. Turso ships only the three SQL-standard
+            // collations (BINARY, NOCASE, RTRIM); custom user-registered
+            // collations are not yet supported.
+            let name_reg = program.alloc_register();
+            for (seq, name) in ["BINARY", "NOCASE", "RTRIM"].iter().enumerate() {
+                program.emit_int(seq as i64, register);
+                program.emit_string8(name.to_string(), name_reg);
+                program.emit_result_row(register, 2);
+            }
+
+            program.add_pragma_result_column("seq".to_string());
+            program.add_pragma_result_column("name".to_string());
             Ok(TransactionMode::None)
         }
         PragmaName::FunctionList => {
