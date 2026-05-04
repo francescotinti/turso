@@ -4,7 +4,7 @@ use crate::sync::Arc;
 use crate::translate::aggregation::{translate_aggregation_step, AggArgumentSource};
 use crate::translate::collate::{get_collseq_from_expr, CollationSeq};
 use crate::translate::emitter::{Resolver, TranslateCtx};
-use crate::translate::expr::{walk_expr, walk_expr_mut, WalkControl};
+use crate::translate::expr::{translate_expr, walk_expr, walk_expr_mut, WalkControl};
 use crate::translate::order_by::EmitOrderBy;
 use crate::translate::plan::{
     Aggregate, Distinctness, JoinOrderMember, JoinedTable, QueryDestination, ResultSetColumn,
@@ -22,7 +22,7 @@ use crate::vdbe::insn::{
 use crate::vdbe::{BranchOffset, CursorID};
 use crate::Connection;
 use crate::Result;
-use crate::{bail_parse_error, turso_assert, turso_assert_eq};
+use crate::{turso_assert, turso_assert_eq};
 use std::mem;
 use turso_parser::ast::Name;
 use turso_parser::ast::{Expr, FunctionTail, Literal, Over, SortOrder, TableInternalId};
@@ -363,24 +363,28 @@ fn rewrite_expr_referencing_current_window(
     ctx: &mut WindowSubqueryContext,
     expr: &mut Expr,
 ) -> crate::Result<()> {
-    fn normalize_over_clause(
-        filter_over: &mut FunctionTail,
-        window_name: &str,
-    ) -> crate::Result<()> {
-        // FILTER on window functions is not yet supported. Surface a graceful
-        // parse error rather than panicking via turso_assert!, so user-supplied
-        // SQL like `count(*) FILTER (WHERE ...) OVER (...)` reports a sensible
-        // message instead of crashing the connection.
-        if filter_over.filter_clause.is_some() {
-            bail_parse_error!("FILTER clause is not yet supported for window aggregates");
-        }
-
-        // Replace inline OVER clause with a reference to the named window.
-        // The window name may be user-provided or planner-generated.
+    fn normalize_over_clause(filter_over: &mut FunctionTail, window_name: &str) {
+        // Preserve the FILTER clause through the OVER-name rewrite so that
+        // emit_aggregation_step can apply it before each AggStep.
+        let saved_filter = filter_over.filter_clause.take();
         *filter_over = FunctionTail {
-            filter_clause: None,
+            filter_clause: saved_filter,
             over_clause: Some(Over::Name(Name::exact(window_name.to_string()))),
         };
+    }
+
+    fn rewrite_filter_clause(
+        filter_over: &mut FunctionTail,
+        ctx: &mut WindowSubqueryContext,
+        aggregates: &mut Vec<Aggregate>,
+    ) -> crate::Result<()> {
+        // Rewrite column references inside FILTER (WHERE ...) so they read from
+        // the window subquery, mirroring what we do for the function arguments.
+        if let Some(filter) = filter_over.filter_clause.as_deref_mut() {
+            let contains_aggregates =
+                resolve_window_and_aggregate_functions(filter, ctx.resolver, aggregates, None)?;
+            rewrite_expr_as_subquery_column(filter, ctx, contains_aggregates);
+        }
         Ok(())
     }
 
@@ -397,17 +401,19 @@ fn rewrite_expr_referencing_current_window(
                     resolve_window_and_aggregate_functions(arg, ctx.resolver, aggregates, None)?;
                 rewrite_expr_as_subquery_column(arg, ctx, contains_aggregates);
             }
+            rewrite_filter_clause(filter_over, ctx, aggregates)?;
             turso_assert!(
                 order_by.is_empty(),
                 "ORDER BY in window functions is not supported"
             );
-            normalize_over_clause(filter_over, &window_name)?;
+            normalize_over_clause(filter_over, &window_name);
         }
         Expr::FunctionCallStar {
             filter_over,
             name: _,
         } => {
-            normalize_over_clause(filter_over, &window_name)?;
+            rewrite_filter_clause(filter_over, ctx, aggregates)?;
+            normalize_over_clause(filter_over, &window_name);
         }
         _ => unreachable!("only functions can reference windows"),
     }
@@ -993,12 +999,42 @@ fn emit_aggregation_step(
         // The aggregation step is performed incrementally as each row from the subquery is
         // processed. Therefore, we don’t need to access the buffer table and can obtain argument
         // values directly by evaluating the expressions that reference the subquery result columns.
-        let args = match &func.original_expr {
-            Expr::FunctionCall { args, .. } => args.iter().map(|a| (**a).clone()).collect(),
-            Expr::FunctionCallStar { .. } => vec![],
+        let (args, filter_expr) = match &func.original_expr {
+            Expr::FunctionCall {
+                args, filter_over, ..
+            } => (
+                args.iter().map(|a| (**a).clone()).collect(),
+                filter_over.filter_clause.as_deref(),
+            ),
+            Expr::FunctionCallStar { filter_over, .. } => {
+                (vec![], filter_over.filter_clause.as_deref())
+            }
             _ => unreachable!(
                 "All window functions should be either FunctionCall or FunctionCallStar expressions"
             ),
+        };
+
+        // FILTER (WHERE ...): if the filter is false (or NULL) for the current
+        // row, skip the AggStep entirely so this row does not contribute to the
+        // running aggregate state.
+        let skip_label = if let Some(filter) = filter_expr {
+            let label = program.allocate_label();
+            let filter_reg = program.alloc_register();
+            translate_expr(
+                program,
+                Some(&plan.table_references),
+                filter,
+                filter_reg,
+                resolver,
+            )?;
+            program.emit_insn(Insn::IfNot {
+                reg: filter_reg,
+                target_pc: label,
+                jump_if_null: true,
+            });
+            Some(label)
+        } else {
+            None
         };
 
         let reg_acc_start = registers.acc_start + i;
@@ -1009,6 +1045,10 @@ fn emit_aggregation_step(
             reg_acc_start,
             resolver,
         )?;
+
+        if let Some(label) = skip_label {
+            program.preassign_label_to_next_insn(label);
+        }
     }
 
     Ok(())

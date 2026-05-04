@@ -470,16 +470,53 @@ expect {
     2|4
 }
 
-# Window-aggregate FILTER is not yet supported in Turso. The path used
-# to panic via turso_assert! in core/translate/window.rs; the fix
-# replaces the panic with a parse error so user SQL surfaces a graceful
-# message. Skip on SQLite since SQLite supports the feature.
-@skip-if sqlite "Turso doesn't yet support FILTER on window aggregates; SQLite does"
-test filter-on-window-aggregate-rejected {
+# Window-aggregate FILTER. Used to panic via turso_assert!, then
+# returned a parse error after the safety patch, and is now
+# fully supported. These cases mirror sqlite3's behaviour.
+@cross-check-integrity
+test filter-on-window-aggregate-count {
+    CREATE TABLE t(x INTEGER);
+    INSERT INTO t VALUES (1), (2), (3), (10), (20);
+    SELECT count(*) FILTER (WHERE x > 5) OVER () FROM t;
+}
+expect {
+    2
+    2
+    2
+    2
+    2
+}
+
+@cross-check-integrity
+test filter-on-window-aggregate-partition-by {
+    CREATE TABLE t(x INTEGER, g INTEGER);
+    INSERT INTO t VALUES (1,1), (2,1), (3,1), (10,2), (20,2);
+    SELECT g, sum(x) FILTER (WHERE x > 1) OVER (PARTITION BY g) FROM t;
+}
+expect {
+    1|5
+    1|5
+    1|5
+    2|30
+    2|30
+}
+
+@cross-check-integrity
+test filter-on-window-aggregate-min-max {
+    CREATE TABLE t(x INTEGER);
+    INSERT INTO t VALUES (1), (2), (3), (10), (20);
+    SELECT min(x) FILTER (WHERE x > 5) OVER (), max(x) FILTER (WHERE x <= 5) OVER () FROM t LIMIT 1;
+}
+expect {
+    10|3
+}
+
+@cross-check-integrity
+test filter-on-window-aggregate-always-false {
     CREATE TABLE t(x INTEGER);
     INSERT INTO t VALUES (1), (2), (3);
-    SELECT count(*) FILTER (WHERE x > 1) OVER () FROM t;
+    SELECT count(*) FILTER (WHERE 1=0) OVER () FROM t LIMIT 1;
 }
-expect error {
-    FILTER clause is not yet supported for window aggregates
+expect {
+    0
 }

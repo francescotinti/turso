@@ -222,7 +222,7 @@ Feature support of [sqlite expr syntax](https://www.sqlite.org/lang_expr.html).
 | schema.table.column       | 🚧 Partial | Schemas aren't supported                 |
 | unary operator            | ✅ Yes     |                                          |
 | binary operator           | 🚧 Partial | Only `%`, `!<`, and `!>` are unsupported |
-| agg() FILTER (WHERE ...)  | 🚧 Partial | Plain aggregates supported; window aggregates not yet  |
+| agg() FILTER (WHERE ...)  | ✅ Yes     | Supported on plain and window aggregates                                  |
 | ... OVER (...)            | 🚧 Partial | Supported for aggregate functions and ROW_NUMBER() |
 | (expr)                    | ✅ Yes     |                                          |
 | CAST (expr AS type)       | ✅ Yes     |                                          |
